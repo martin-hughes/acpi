@@ -26,13 +26,14 @@ pub mod resource;
 
 use crate::{
     AcpiError,
+    AmlStream,
     AmlTable,
     Handle,
     Handler,
     PhysicalMapping,
     platform::AcpiPlatform,
     registers::{FixedRegisters, Pm1ControlBit},
-    sdt::{SdtHeader, facs::Facs, fadt::Fadt},
+    sdt::{OemId, OemTableId, SdtHeader, Signature, facs::Facs, fadt::Fadt},
 };
 use alloc::{
     boxed::Box,
@@ -942,14 +943,23 @@ where
                             Argument::Object(parameter_path),
                             Argument::Object(parameter_data),
                         ]);
-                        self.do_load_table(
+                        let found = self.do_load_table(
                             signature,
                             oem_id,
                             oem_table_id,
                             root_path,
                             parameter_path,
                             parameter_data,
+                            &mut context,
+                            &mut context_stack,
                         )?;
+
+                        // If the table is found, contribute the `Ones` result at the end - it's
+                        // dealt with by the end-of-stream code for the table.
+                        if !found {
+                            context.contribute_arg(Argument::Object(Object::Integer(0).wrap()));
+                        }
+
                         context.retire_op(op);
                     }
                     Opcode::Sleep => {
@@ -2985,20 +2995,27 @@ where
         root_path: &WrappedObject,
         parameter_path: &WrappedObject,
         parameter_data: &WrappedObject,
-    ) -> Result<(), AmlError> {
+        context: &mut MethodContext,
+        context_stack: &mut Vec<MethodContext>,
+    ) -> Result<bool, AmlError> {
         // TODO: search for the table in the RSDT/XSDT and load the contained AML
         warn!(
             "Ignoring unsupported DefLoadTable operation (signature = {}, oem_id = {}, oem_table_id = {}, root_path = {}, parameter_path = {}, parameter_data = {})",
             signature, oem_id, oem_table_id, root_path, parameter_path, parameter_data
         );
 
-        self.handler.get_table_stream(
-            &*signature.as_string()?,
-            &*oem_id.as_string()?,
-            &*oem_table_id.as_string()?,
-        );
-        //todo: implement the parameters.
-        Ok(())
+        let sig: Signature = signature.as_string()?.as_ref().try_into().map_err(|_| AmlError::InvalidArgType)?;
+        let oem_id: OemId = oem_id.as_string()?.as_ref().try_into().map_err(|_| AmlError::InvalidArgType)?;
+        let oem_table_id: OemTableId =
+            oem_table_id.as_string()?.as_ref().try_into().map_err(|_| AmlError::InvalidArgType)?;
+
+        let Some(table) = self.handler.get_table_stream(&sig, &oem_id, &oem_table_id) else {
+            return Ok(false);
+        };
+
+        self.load_table_stream(table.stream(), context, context_stack, None)?;
+
+        Ok(true)
     }
 
     fn load_table_stream(

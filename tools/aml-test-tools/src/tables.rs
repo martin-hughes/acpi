@@ -1,6 +1,6 @@
 //! A basic interpreter to extract ACPI tables from byte-slices.
 
-use acpi::sdt::SdtHeader;
+use acpi::{AmlStream, sdt::SdtHeader};
 use std::mem::transmute;
 
 const AML_TABLE_HEADER_LENGTH: usize = 36;
@@ -8,9 +8,16 @@ const AML_TABLE_HEADER_LENGTH: usize = 36;
 /// An ACPI table separated into header and content.
 ///
 /// This is not provided in the main crate as it is unnecessary - but it is useful for testing.
+#[derive(Clone, Debug)]
 pub struct TestAcpiTable {
     header: SdtHeader,
     content: Vec<u8>,
+}
+
+unsafe impl AmlStream for TestAcpiTable {
+    fn stream(&self) -> &[u8] {
+        &self.content
+    }
 }
 
 impl TryFrom<&[u8]> for TestAcpiTable {

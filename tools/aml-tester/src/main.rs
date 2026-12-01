@@ -18,12 +18,15 @@ use aml_test_tools::{
         logging_handler::LoggingHandler,
         null_handler::NullHandler,
         sys_timer_handler::SystemTimerHandler,
+        table_store_handler::TableStoreHandler,
     },
     new_interpreter,
     resolve_and_compile,
     result::ExpectedResult,
+    tables::TestAcpiTable,
     CompilationOutcome,
     RunTestResult,
+    TableFoundEventHandler,
     TestFailureReason,
     TestResult,
 };
@@ -133,9 +136,9 @@ If the ASL contains a MAIN method, it will be executed.",
             Ok(exit_status) if exit_status.success() => true,
             Ok(exit_status) => {
                 panic!("`iasl` exited with unsuccessful status: {:?}", exit_status);
-            },
+            }
             Err(_) => false,
-    };
+        };
 
     let tests = find_tests(&matches).unwrap();
     let compiled_files: Vec<CompilationOutcome> =
@@ -200,13 +203,15 @@ If the ASL contains a MAIN method, it will be executed.",
         .collect::<Vec<_>>();
 
     let combined_test = matches.get_flag("combined");
-    let mut interpreter = new_interpreter(new_handler());
+    let (handler, table_store_fn) = new_handler();
+    let mut interpreter = new_interpreter(handler);
 
     for file_entry in aml_files {
         print!("Testing AML file: {:?}... ", file_entry);
         std::io::stdout().flush().unwrap();
 
-        let result = aml_test_tools::run_test_for_file(&file_entry, interpreter, &expected_result);
+        let result =
+            aml_test_tools::run_test_for_file(&file_entry, interpreter, &expected_result, Some(&table_store_fn));
         let simple_result: FinalTestResult = TestResult::from(&result).into();
 
         let interpreter_returned = match result {
@@ -238,8 +243,8 @@ If the ASL contains a MAIN method, it will be executed.",
         }
 
         interpreter = match interpreter_returned {
-            _ if !combined_test => new_interpreter(new_handler()),
-            None => new_interpreter(new_handler()),
+            _ if !combined_test => new_interpreter(new_handler().0),
+            None => new_interpreter(new_handler().0),
             Some(i) => i,
         };
 
@@ -303,6 +308,12 @@ fn find_tests(matches: &clap::ArgMatches) -> std::io::Result<Vec<PathBuf>> {
     Ok(files)
 }
 
-fn new_handler() -> impl Handler {
-    LoggingHandler::new(SystemTimerHandler::new(NullHandler {}, 1))
+fn new_handler() -> (impl Handler, Box<TableFoundEventHandler>) {
+    let store_handler = TableStoreHandler::new(SystemTimerHandler::new(NullHandler {}, 1), vec![]);
+
+    // This clone & move into the closure allows the compiler to get the lifetimes correct
+    let sh_clone = store_handler.clone();
+    let store = move |table: &TestAcpiTable| sh_clone.store_table(table);
+
+    (LoggingHandler::new(store_handler), Box::new(store))
 }

@@ -66,7 +66,7 @@ pub use pci_types::PciAddress;
 pub use physical_mapping::{PhysicalMapping, RawPhysicalMapping};
 pub use sdt::{fadt::PowerProfile, hpet::HpetInfo, madt::MadtError};
 
-use crate::sdt::{SdtHeader, Signature};
+use crate::sdt::{OemId, OemTableId, SdtHeader, Signature};
 use core::mem;
 use log::warn;
 use rsdp::Rsdp;
@@ -299,6 +299,16 @@ pub unsafe trait AcpiTable {
     }
 }
 
+pub unsafe trait AmlStream: Clone {
+    fn stream(&self) -> &[u8];
+}
+
+unsafe impl AmlStream for AmlTable {
+    fn stream(&self) -> &[u8] {
+        todo!()
+    }
+}
+
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub enum AcpiError {
@@ -473,8 +483,13 @@ pub trait Handler: Clone {
     }
 
     #[cfg(feature = "aml")]
-    fn get_table_stream(&self, signature: &str, oem_id: &str, oem_table_id: &str) -> Option<&[u8]> {
-        None
+    fn get_table_stream(
+        &self,
+        _signature: &Signature,
+        _oem_id: &OemId,
+        _oem_table_id: &OemTableId,
+    ) -> Option<impl AmlStream> {
+        None::<AmlTable>
     }
 }
 
@@ -642,7 +657,12 @@ impl<H: Handler> Handler for &H {
 
     #[inline]
     #[cfg(feature = "aml")]
-    fn get_table_stream(&self, signature: &str, oem_id: &str, oem_table_id: &str) -> Option<&[u8]> {
+    fn get_table_stream(
+        &self,
+        signature: &Signature,
+        oem_id: &OemId,
+        oem_table_id: &OemTableId,
+    ) -> Option<impl AmlStream> {
         (**self).get_table_stream(signature, oem_id, oem_table_id)
     }
 }

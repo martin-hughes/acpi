@@ -1,22 +1,27 @@
-//! A [`Handler`] stores the ACPI tables that could be referenced in a test, forwarding all other
-//! calls
+//! A [`Handler`] that stores the ACPI tables that could be referenced in a test, forwarding all
+//! other calls
 
 use crate::tables::TestAcpiTable;
-use acpi::{Handle, Handler, RawPhysicalMapping, aml::object::Object};
-use log::info;
-use pci_types::PciAddress;
-use std::{
-    mem,
-    sync::{Arc, Mutex},
+use acpi::{
+    AmlStream,
+    Handle,
+    Handler,
+    RawPhysicalMapping,
+    aml::object::Object,
+    sdt::{OemId, OemTableId, Signature},
 };
+use pci_types::PciAddress;
+use std::sync::{Arc, Mutex};
 
-/// A [`Handler`] wrapper that logs every call to `info!` and then forwards it to an inner handler.
-///
-/// Use this Handler to have a logging style consistent with the [`acpi`] crate's tests.
+/// A [`Handler`] that stores the ACPI tables that could be referenced in a test, forwarding all
+/// other calls
 #[derive(Clone)]
-pub struct TableStoreHandler<H> {
+pub struct TableStoreHandler<H>
+where
+    H: Handler,
+{
     next_handler: H,
-    tables: Arc<Vec<TestAcpiTable>>,
+    tables: Arc<Mutex<Vec<TestAcpiTable>>>,
 }
 
 impl<H> TableStoreHandler<H>
@@ -24,7 +29,11 @@ where
     H: Handler,
 {
     pub fn new(next_handler: H, tables: Vec<TestAcpiTable>) -> Self {
-        Self { next_handler, tables: Arc::new(tables) }
+        Self { next_handler, tables: Arc::new(Mutex::new(tables)) }
+    }
+
+    pub fn store_table(&self, table: &TestAcpiTable) {
+        self.tables.lock().unwrap().push(table.clone());
     }
 }
 
@@ -32,11 +41,11 @@ impl<H> Handler for TableStoreHandler<H>
 where
     H: Handler,
 {
-    unsafe fn map_physical_region<T>(&self, physical_address: usize, size: usize) -> RawPhysicalMapping<T> {
-        unsafe { self.next_handler.map_physical_region::<T>(physical_address, size) }
+    unsafe fn map_physical_region<R>(&self, physical_address: usize, size: usize) -> RawPhysicalMapping<R> {
+        unsafe { self.next_handler.map_physical_region::<R>(physical_address, size) }
     }
 
-    unsafe fn unmap_physical_region<T>(&self, region: RawPhysicalMapping<T>) {
+    unsafe fn unmap_physical_region<R>(&self, region: RawPhysicalMapping<R>) {
         unsafe { self.next_handler.unmap_physical_region(region) };
     }
 
@@ -148,7 +157,22 @@ where
         self.next_handler.handle_debug(object);
     }
 
-    fn get_table_stream(&self, signature: &str, oem_id: &str, oem_table_id: &str) -> Option<&[u8]> {
-        todo!()
+    fn get_table_stream(
+        &self,
+        signature: &Signature,
+        oem_id: &OemId,
+        oem_table_id: &OemTableId,
+    ) -> Option<impl AmlStream> {
+        self.tables
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|&t| {
+                t.header().signature == *signature
+                    && t.header().oem_id == *oem_id
+                    && t.header().oem_table_id == *oem_table_id
+            })
+            .map(|t| t)
+            .cloned()
     }
 }
