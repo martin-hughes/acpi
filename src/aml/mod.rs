@@ -48,6 +48,7 @@ use core::{
     assert_matches,
     mem,
     ptr,
+    ptr::slice_from_raw_parts,
     slice,
     str::FromStr,
     sync::atomic::{AtomicU64, Ordering},
@@ -2974,16 +2975,37 @@ where
     ) -> Result<(), AmlError> {
         let (_, table) = self.namespace.lock().search(namestring, &context.current_scope)?;
 
-        let stream = match &*table {
+        // Used to extend the lifespan of the objects generated below.
+        // TODO: Could just return a Buffer from the match...?
+        let temp_storage: WrappedObject;
+
+        let stream: &[u8] = match &*table {
             Object::Buffer(stream) => stream.as_slice(),
 
-            // TODO: Shouldn't be difficult.
-            Object::OpRegion(_) => Err(AmlError::LibUnimplemented)?,
-            Object::FieldUnit(_) => Err(AmlError::LibUnimplemented)?,
+            Object::OpRegion(or) => {
+                // TODO: Not currently tested, as `map_physical_region` is not supported in any test
+                // handler.
+                if or.space != RegionSpace::SystemMemory {
+                    return Err(AmlError::InvalidArgType);
+                }
+                let r = unsafe { self.handler.map_physical_region::<u8>(or.base as usize, or.length as usize) };
+
+                let p = unsafe { r.virtual_start() }.as_ptr();
+                let t = slice_from_raw_parts(p, or.length as usize);
+                let slice = unsafe { &*t };
+
+                temp_storage = Object::Buffer(slice.to_vec()).wrap();
+                temp_storage.as_buffer()?
+            }
+            Object::FieldUnit(fu) => {
+                // TODO: Not currently tested - although it would be possible to set up the
+                // `ListedResponseHandler` appropriately.
+                temp_storage = self.do_field_read(fu)?;
+                temp_storage.as_buffer()?
+            }
             _ => Err(AmlError::InvalidOperationOnObject { op: Operation::Load, typ: table.typ() })?,
         };
 
-        // TODO: It's unclear when we'd ever return false...
         self.load_table_stream(stream, context, context_stack, Some(result_target))
     }
 
@@ -2992,18 +3014,13 @@ where
         signature: &WrappedObject,
         oem_id: &WrappedObject,
         oem_table_id: &WrappedObject,
-        root_path: &WrappedObject,
-        parameter_path: &WrappedObject,
-        parameter_data: &WrappedObject,
+        // TODO: implement these
+        _root_path: &WrappedObject,
+        _parameter_path: &WrappedObject,
+        _parameter_data: &WrappedObject,
         context: &mut MethodContext,
         context_stack: &mut Vec<MethodContext>,
     ) -> Result<bool, AmlError> {
-        // TODO: search for the table in the RSDT/XSDT and load the contained AML
-        warn!(
-            "Ignoring unsupported DefLoadTable operation (signature = {}, oem_id = {}, oem_table_id = {}, root_path = {}, parameter_path = {}, parameter_data = {})",
-            signature, oem_id, oem_table_id, root_path, parameter_path, parameter_data
-        );
-
         let sig: Signature = signature.as_string()?.as_ref().try_into().map_err(|_| AmlError::InvalidArgType)?;
         let oem_id: OemId = oem_id.as_string()?.as_ref().try_into().map_err(|_| AmlError::InvalidArgType)?;
         let oem_table_id: OemTableId =
