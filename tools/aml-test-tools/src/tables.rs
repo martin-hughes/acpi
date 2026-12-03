@@ -3,7 +3,7 @@
 use acpi::{AmlStream, sdt::SdtHeader};
 use std::mem::transmute;
 
-const AML_TABLE_HEADER_LENGTH: usize = 36;
+const AML_TABLE_HEADER_LENGTH: usize = size_of::<SdtHeader>();
 
 /// An ACPI table separated into header and content.
 ///
@@ -11,6 +11,7 @@ const AML_TABLE_HEADER_LENGTH: usize = 36;
 #[derive(Clone, Debug)]
 pub struct TestAcpiTable {
     header: SdtHeader,
+    // TODO: This should be renamed and the comments updated.
     content: Vec<u8>,
 }
 
@@ -36,7 +37,7 @@ impl TryFrom<&[u8]> for TestAcpiTable {
             return Err("AML table header reported length too short");
         }
 
-        let content = bytes[AML_TABLE_HEADER_LENGTH..header.length as usize].to_vec();
+        let content = bytes[0..header.length as usize].to_vec();
 
         Ok(Self { header, content })
     }
@@ -46,7 +47,7 @@ impl TryFrom<&[u8]> for TestAcpiTable {
 /// and `header` can't get out of sync with each other.
 impl TestAcpiTable {
     pub fn content(&self) -> &[u8] {
-        &self.content
+        &self.content[AML_TABLE_HEADER_LENGTH..]
     }
 
     pub fn header(&self) -> &SdtHeader {

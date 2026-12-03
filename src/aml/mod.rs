@@ -1044,16 +1044,40 @@ where
                         extract_args!(op => [Argument::Object(object)]);
                         let object = object.clone().unwrap_transparent_reference();
 
-                        if let Some(last) = context_stack.pop() {
-                            context = last;
-                            context.contribute_arg(Argument::Object(object.clone()));
-                            context.retire_op(op);
+                        // TODO: This block can definitely be simplified with some match statements.
+                        // TODO: For table load, include result target. (&test!)
+
+                        // This value is true if we're in the middle of a Load or LoadTable
+                        // operation, which matters for the result that gets returned.
+                        let is_table_return = match context.block_stack.first() {
+                            Some(b) => matches!(b.kind, BlockKind::Table { .. }),
+                            _ => false,
+                        };
+
+                        if is_table_return {
+                            if self.leave_table_load(&mut context, &mut context_stack, None)? {
+                                return Ok(object.clone());
+                            }
                         } else {
-                            /*
-                             * If this is the top-most context, this is a `Return` from the actual
-                             * method.
-                             */
-                            return Ok(object.clone());
+                            if let Some(last) = context_stack.pop() {
+                                context = last;
+
+                                // If we're returning past a table-loading boundary, the result should
+                                // reflect success, not be whatever the table has returned.
+                                let result = Argument::Object(match is_table_return {
+                                    false => object.clone(),
+                                    true => Object::Integer(1).wrap(),
+                                });
+
+                                context.contribute_arg(result);
+                                context.retire_op(op);
+                            } else {
+                                /*
+                                 * If this is the top-most context, this is a `Return` from the actual
+                                 * method.
+                                 */
+                                return Ok(object.clone());
+                            }
                         }
                     }
                     Opcode::ObjectType => {
@@ -1145,16 +1169,12 @@ where
                      * depends on what type of block it was.
                      */
                     match context.current_block.kind {
-                        BlockKind::Table { result_target } => {
-                            if let Some(prev_context) = context_stack.pop() {
-                                context = prev_context;
-                                context.contribute_arg(Argument::Object(Object::Integer(1).wrap()));
-                                if let Some(result_target) = result_target {
-                                    self.do_store(result_target, Object::Integer(1).wrap())?;
-                                }
-                                continue;
-                            } else {
+                        BlockKind::Table { ref result_target } => {
+                            let result_target = result_target.clone();
+                            if self.leave_table_load(&mut context, &mut context_stack, result_target)? {
                                 break Ok(Object::Uninitialized.wrap());
+                            } else {
+                                continue;
                             }
                         }
                         BlockKind::Method { method_scope } => {
@@ -3050,6 +3070,31 @@ where
         context_stack.push(old_context);
 
         Ok(())
+    }
+
+    /// Finish parsing the current table
+    ///
+    /// The current table parsing is complete - either because we've executed a Return statement
+    /// from outside a Method context, or because we've reached the end of the stream.
+    ///
+    /// Returns true if this was the outermost context and execution can return to the caller.
+    /// Otherwise, execution should continue.
+    fn leave_table_load(
+        &self,
+        context: &mut MethodContext,
+        context_stack: &mut Vec<MethodContext>,
+        result_target: Option<WrappedObject>,
+    ) -> Result<bool, AmlError> {
+        if let Some(prev_context) = context_stack.pop() {
+            *context = prev_context;
+            context.contribute_arg(Argument::Object(Object::Integer(1).wrap()));
+            if let Some(result_target) = result_target {
+                self.do_store(result_target, Object::Integer(1).wrap())?;
+            }
+            Ok(false)
+        } else {
+            Ok(true)
+        }
     }
 }
 

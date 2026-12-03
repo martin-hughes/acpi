@@ -307,11 +307,14 @@ impl TryFrom<&str> for OemId {
 
     fn try_from(value: &str) -> Result<Self, Self::Error> {
         let bytes = value.as_bytes();
-        if bytes.len() != 6 {
+        if bytes.len() > 6 {
             return Err(());
         }
 
-        Ok(OemId(bytes[0..6].try_into().map_err(|_| ())?))
+        let mut s = Self::null();
+        s.0[0..bytes.len()].copy_from_slice(bytes);
+
+        Ok(s)
     }
 }
 
@@ -330,10 +333,13 @@ impl TryFrom<&str> for OemTableId {
 
     fn try_from(value: &str) -> Result<Self, Self::Error> {
         let bytes = value.as_bytes();
-        if bytes.len() != 6 {
+        if bytes.len() > 8 {
             return Err(());
         }
 
-        Ok(OemTableId(bytes[0..8].try_into().map_err(|_| ())?))
+        let mut s = Self::null();
+        s.0[0..bytes.len()].copy_from_slice(bytes);
+
+        Ok(s)
     }
 }
