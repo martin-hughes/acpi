@@ -245,7 +245,7 @@ where
     /// not the header at the start of a table. If you've used [`Interpreter::new_from_platform`],
     /// you'll likely not need to load any tables manually.
     pub fn load_table(&self, stream: &[u8]) -> Result<(), AmlError> {
-        let context = unsafe { MethodContext::new_from_table(stream, None, None) };
+        let context = unsafe { MethodContext::new_from_table(stream, None, None, None) };
         self.do_execute_method(context)?;
         Ok(())
     }
@@ -1044,41 +1044,38 @@ where
                         extract_args!(op => [Argument::Object(object)]);
                         let object = object.clone().unwrap_transparent_reference();
 
-                        // TODO: This block can definitely be simplified with some match statements.
-                        // TODO: For table load, include result target. (&test!)
-
                         // This value is true if we're in the middle of a Load or LoadTable
                         // operation, which matters for the result that gets returned.
-                        let is_table_return = match context.block_stack.first() {
-                            Some(b) => matches!(b.kind, BlockKind::Table { .. }),
-                            _ => false,
+                        match context.block_stack.first() {
+                            Some(Block { kind: BlockKind::Table { result_target, parameter }, .. }) => {
+                                let result_target = result_target.clone();
+                                let parameter = parameter.clone();
+                                if self.leave_table_load(
+                                    &mut context,
+                                    &mut context_stack,
+                                    result_target,
+                                    parameter,
+                                )? {
+                                    return Ok(object.clone());
+                                } else {
+                                    context.retire_op(op);
+                                }
+                            }
+                            _ => {
+                                if let Some(last) = context_stack.pop() {
+                                    context = last;
+
+                                    context.contribute_arg(Argument::Object(object.clone()));
+                                    context.retire_op(op);
+                                } else {
+                                    /*
+                                     * If this is the top-most context, this is a `Return` from the actual
+                                     * method.
+                                     */
+                                    return Ok(object.clone());
+                                }
+                            }
                         };
-
-                        if is_table_return {
-                            if self.leave_table_load(&mut context, &mut context_stack, None)? {
-                                return Ok(object.clone());
-                            }
-                        } else {
-                            if let Some(last) = context_stack.pop() {
-                                context = last;
-
-                                // If we're returning past a table-loading boundary, the result should
-                                // reflect success, not be whatever the table has returned.
-                                let result = Argument::Object(match is_table_return {
-                                    false => object.clone(),
-                                    true => Object::Integer(1).wrap(),
-                                });
-
-                                context.contribute_arg(result);
-                                context.retire_op(op);
-                            } else {
-                                /*
-                                 * If this is the top-most context, this is a `Return` from the actual
-                                 * method.
-                                 */
-                                return Ok(object.clone());
-                            }
-                        }
                     }
                     Opcode::ObjectType => {
                         extract_args!(op => [Argument::Object(object)]);
@@ -1169,9 +1166,10 @@ where
                      * depends on what type of block it was.
                      */
                     match context.current_block.kind {
-                        BlockKind::Table { ref result_target } => {
+                        BlockKind::Table { ref result_target, ref parameter } => {
                             let result_target = result_target.clone();
-                            if self.leave_table_load(&mut context, &mut context_stack, result_target)? {
+                            let parameter = parameter.clone();
+                            if self.leave_table_load(&mut context, &mut context_stack, result_target, parameter)? {
                                 break Ok(Object::Uninitialized.wrap());
                             } else {
                                 continue;
@@ -3026,7 +3024,7 @@ where
             _ => Err(AmlError::InvalidOperationOnObject { op: Operation::Load, typ: table.typ() })?,
         };
 
-        self.load_table_stream(stream, context, context_stack, Some(result_target), None)
+        self.load_table_stream(stream, context, context_stack, Some(result_target), None, None)
     }
 
     fn do_load_table(
@@ -3036,8 +3034,8 @@ where
         oem_table_id: &WrappedObject,
         // TODO: implement these
         root_path: &WrappedObject,
-        _parameter_path: &WrappedObject,
-        _parameter_data: &WrappedObject,
+        parameter_path: &WrappedObject,
+        parameter_data: &WrappedObject,
         context: &mut MethodContext,
         context_stack: &mut Vec<MethodContext>,
     ) -> Result<bool, AmlError> {
@@ -3050,12 +3048,24 @@ where
             return Ok(false);
         };
 
+        // TODO: Test with an unspecified root_path: "" should be assumed
         let ns = self.namespace.lock();
         let path_string = root_path.clone().unwrap_transparent_reference().as_string()?.to_string();
         let path_name = AmlName::from_str(path_string.as_str())?;
         let scope = ns.search_for_level(&path_name, &context.current_scope)?;
 
-        self.load_table_stream(table.stream(), context, context_stack, None, Some(scope))?;
+        // TODO: Test without parameter
+        let raw_param_path_string = parameter_path.clone().unwrap_transparent_reference().as_string()?.to_string();
+        let param_path_string = if raw_param_path_string.starts_with(&['\'', '^']) {
+            raw_param_path_string
+        } else {
+            path_string + "." + raw_param_path_string.as_str()
+        };
+
+        let param =
+            ParamData { path: AmlName::from_str(param_path_string.as_str())?, data: parameter_data.clone() };
+
+        self.load_table_stream(table.stream(), context, context_stack, None, Some(scope), Some(param))?;
 
         Ok(true)
     }
@@ -3067,11 +3077,12 @@ where
         context_stack: &mut Vec<MethodContext>,
         result_target: Option<WrappedObject>,
         scope: Option<AmlName>,
+        param: Option<ParamData>,
     ) -> Result<(), AmlError> {
-        // TODO: Deal with scope
         // TODO: What are the safety constraints for this function?
-        let new_context =
-            unsafe { MethodContext::new_from_table(&stream[size_of::<SdtHeader>()..], result_target, scope) };
+        let new_context = unsafe {
+            MethodContext::new_from_table(&stream[size_of::<SdtHeader>()..], result_target, scope, param)
+        };
         let old_context = mem::replace(context, new_context);
         context_stack.push(old_context);
 
@@ -3090,13 +3101,20 @@ where
         context: &mut MethodContext,
         context_stack: &mut Vec<MethodContext>,
         result_target: Option<WrappedObject>,
+        parameter: Option<ParamData>,
     ) -> Result<bool, AmlError> {
+        if let Some(param) = parameter {
+            let (_, param_target) = self.namespace.lock().search(&param.path, &AmlName::root())?;
+            self.do_store(param_target, param.data)?;
+        }
+
         if let Some(prev_context) = context_stack.pop() {
             *context = prev_context;
             context.contribute_arg(Argument::Object(Object::Integer(1).wrap()));
             if let Some(result_target) = result_target {
-                self.do_store(result_target, Object::Integer(1).wrap())?;
+                self.do_store(result_target.clone(), Object::Integer(1).wrap())?;
             }
+
             Ok(false)
         } else {
             Ok(true)
@@ -3133,6 +3151,7 @@ impl Block {
 pub enum BlockKind {
     Table {
         result_target: Option<WrappedObject>,
+        parameter: Option<ParamData>,
     },
     Method {
         method_scope: AmlName,
@@ -3262,8 +3281,10 @@ impl MethodContext {
         stream: &[u8],
         result_target: Option<WrappedObject>,
         scope: Option<AmlName>,
+        parameter: Option<ParamData>,
     ) -> MethodContext {
-        let block = Block { stream: Vec::from(stream), pc: 0, kind: BlockKind::Table { result_target } };
+        let block =
+            Block { stream: Vec::from(stream), pc: 0, kind: BlockKind::Table { result_target, parameter } };
         MethodContext {
             current_block: block,
             block_stack: Vec::new(),
@@ -3870,4 +3891,10 @@ impl IntegerSize {
     pub fn from_revision(revision: u8) -> IntegerSize {
         if revision >= 2 { IntegerSize::EightBytes } else { IntegerSize::FourBytes }
     }
+}
+
+#[derive(Clone, Debug)]
+struct ParamData {
+    path: AmlName,
+    data: WrappedObject,
 }
