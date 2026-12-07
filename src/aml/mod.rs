@@ -245,7 +245,7 @@ where
     /// not the header at the start of a table. If you've used [`Interpreter::new_from_platform`],
     /// you'll likely not need to load any tables manually.
     pub fn load_table(&self, stream: &[u8]) -> Result<(), AmlError> {
-        let context = unsafe { MethodContext::new_from_table(stream, None) };
+        let context = unsafe { MethodContext::new_from_table(stream, None, None) };
         self.do_execute_method(context)?;
         Ok(())
     }
@@ -3026,7 +3026,7 @@ where
             _ => Err(AmlError::InvalidOperationOnObject { op: Operation::Load, typ: table.typ() })?,
         };
 
-        self.load_table_stream(stream, context, context_stack, Some(result_target))
+        self.load_table_stream(stream, context, context_stack, Some(result_target), None)
     }
 
     fn do_load_table(
@@ -3035,7 +3035,7 @@ where
         oem_id: &WrappedObject,
         oem_table_id: &WrappedObject,
         // TODO: implement these
-        _root_path: &WrappedObject,
+        root_path: &WrappedObject,
         _parameter_path: &WrappedObject,
         _parameter_data: &WrappedObject,
         context: &mut MethodContext,
@@ -3050,7 +3050,12 @@ where
             return Ok(false);
         };
 
-        self.load_table_stream(table.stream(), context, context_stack, None)?;
+        let ns = self.namespace.lock();
+        let path_string = root_path.clone().unwrap_transparent_reference().as_string()?.to_string();
+        let path_name = AmlName::from_str(path_string.as_str())?;
+        let scope = ns.search_for_level(&path_name, &context.current_scope)?;
+
+        self.load_table_stream(table.stream(), context, context_stack, None, Some(scope))?;
 
         Ok(true)
     }
@@ -3061,11 +3066,12 @@ where
         context: &mut MethodContext,
         context_stack: &mut Vec<MethodContext>,
         result_target: Option<WrappedObject>,
+        scope: Option<AmlName>,
     ) -> Result<(), AmlError> {
         // TODO: Deal with scope
         // TODO: What are the safety constraints for this function?
         let new_context =
-            unsafe { MethodContext::new_from_table(&stream[size_of::<SdtHeader>()..], result_target) };
+            unsafe { MethodContext::new_from_table(&stream[size_of::<SdtHeader>()..], result_target, scope) };
         let old_context = mem::replace(context, new_context);
         context_stack.push(old_context);
 
@@ -3252,7 +3258,11 @@ impl OpInFlight {
 }
 
 impl MethodContext {
-    unsafe fn new_from_table(stream: &[u8], result_target: Option<WrappedObject>) -> MethodContext {
+    unsafe fn new_from_table(
+        stream: &[u8],
+        result_target: Option<WrappedObject>,
+        scope: Option<AmlName>,
+    ) -> MethodContext {
         let block = Block { stream: Vec::from(stream), pc: 0, kind: BlockKind::Table { result_target } };
         MethodContext {
             current_block: block,
@@ -3260,7 +3270,7 @@ impl MethodContext {
             in_flight: Vec::new(),
             args: core::array::from_fn(|_| Object::Uninitialized.wrap()),
             locals: core::array::from_fn(|_| Object::Uninitialized.wrap()),
-            current_scope: AmlName::root(),
+            current_scope: scope.unwrap_or(AmlName::root()),
             _method: None,
         }
     }
