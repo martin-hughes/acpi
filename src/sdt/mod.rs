@@ -300,6 +300,10 @@ impl OemId {
     pub fn null() -> Self {
         OemId([0; 6])
     }
+
+    pub fn is_null(&self) -> bool {
+        self.0 == [0; 6]
+    }
 }
 
 impl FromStr for OemId {
@@ -325,6 +329,10 @@ pub struct OemTableId([u8; 8]);
 impl OemTableId {
     pub fn null() -> Self {
         OemTableId([0; 8])
+    }
+
+    pub fn is_null(&self) -> bool {
+        self.0 == [0; 8]
     }
 }
 

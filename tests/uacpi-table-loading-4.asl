@@ -6,19 +6,12 @@ DefinitionBlock ("", "DSDT", 2, "uTEST", "TESTTABL", 0xF0F0F0F0)
     External(SSDT, IntObj)
     External(VAL, IntObj)
 
-    Printf("Hello")
-
     // All dynamic loads branch into here
     If (CondRefOf(SSDT)) {
-        Printf("Inside if")
         Name (TEST, 0)
         TEST = VAL
-        // Return is causing the table to leave the context before the end of stream, so appropriate end state is not
-        // pushed.
         Return (Package { 1 })
     }
-
-    Printf("After if")
 
     Name (SSDT, 123)
     Name (VAL, 1)
@@ -41,11 +34,8 @@ DefinitionBlock ("", "DSDT", 2, "uTEST", "TESTTABL", 0xF0F0F0F0)
     }
 
     Method (LDTB, 3) {
-        Printf("Loading table")
         Local0 = LoadTable("DSDT", "uTEST", "TESTTABL", Arg0, Arg1, Arg2)
         VAL += 1
-
-        Printf("Loaded table")
 
         If (!Local0) {
             Printf("Table load failed!")
@@ -61,7 +51,6 @@ DefinitionBlock ("", "DSDT", 2, "uTEST", "TESTTABL", 0xF0F0F0F0)
          * DEV0 is the scope, LRES should be evaluated relative to it.
          * TEST is expected to be loaded there as well.
          */
-        Printf("First load")
         If (!LDTB("DEV0", "LRES", 0xFEBEFEBE)) {
             Return (1)
         }

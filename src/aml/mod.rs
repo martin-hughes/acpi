@@ -3051,18 +3051,27 @@ where
         // TODO: Test with an unspecified root_path: "" should be assumed
         let ns = self.namespace.lock();
         let path_string = root_path.clone().unwrap_transparent_reference().as_string()?.to_string();
-        let path_name = AmlName::from_str(path_string.as_str())?;
-        let scope = ns.search_for_level(&path_name, &context.current_scope)?;
+
+        let scope = if path_string.is_empty() {
+            None
+        } else {
+            let path_name = AmlName::from_str(path_string.as_str())?;
+            Some(ns.search_for_level(&path_name, &context.current_scope)?)
+        };
 
         // TODO: Test without parameter
         let raw_param_path_string = parameter_path.clone().unwrap_transparent_reference().as_string()?.to_string();
-        let param_path = AmlName::from_str(raw_param_path_string.as_str())?;
-        let (param_path, _) = ns.search(&param_path, &scope)?;
-
-        let param =
-            LoadTableParameter { path: param_path, data: parameter_data.clone().unwrap_transparent_reference() };
-
-        self.load_table_stream(table.stream(), context, context_stack, None, Some(scope), Some(param))?;
+        let param = if raw_param_path_string.is_empty() {
+            None
+        } else {
+            let param_path = AmlName::from_str(raw_param_path_string.as_str())?;
+            let (param_path, _) = ns.search(&param_path, scope.as_ref().unwrap_or(&context.current_scope))?;
+            Some(LoadTableParameter {
+                path: param_path,
+                data: parameter_data.clone().unwrap_transparent_reference(),
+            })
+        };
+        self.load_table_stream(table.stream(), context, context_stack, None, scope, param)?;
 
         Ok(true)
     }

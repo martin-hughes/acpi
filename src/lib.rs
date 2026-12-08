@@ -484,6 +484,11 @@ pub trait Handler: Clone {
         );
     }
 
+    /// Return the stream for the requested table, if it exists.
+    ///
+    /// uACPI and ACPICA treat empty `oem_id` and `oem_table_id` as wildcards. As of December 2026
+    /// there don't seem to be any real-world firmwares that rely on this behaviour so this is
+    /// optional.
     #[cfg(feature = "aml")]
     fn get_table_stream(
         &self,

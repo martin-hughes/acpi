@@ -8,7 +8,7 @@ use acpi::{
     Handler,
     RawPhysicalMapping,
     aml::object::Object,
-    sdt::{OemId, OemTableId, Signature},
+    sdt::{OemId, OemTableId, SdtHeader, Signature},
 };
 use pci_types::PciAddress;
 use std::sync::{Arc, Mutex};
@@ -167,12 +167,13 @@ where
             .lock()
             .unwrap()
             .iter()
-            .find(|&t| {
-                t.header().signature == *signature
-                    && t.header().oem_id == *oem_id
-                    && t.header().oem_table_id == *oem_table_id
-            })
-            .map(|t| t)
+            .find(|&t| table_sigs_match(t.header(), signature, oem_id, oem_table_id))
             .cloned()
     }
+}
+
+fn table_sigs_match(header: &SdtHeader, signature: &Signature, oem_id: &OemId, oem_table_id: &OemTableId) -> bool {
+    header.signature == *signature
+        && (oem_id.is_null() || header.oem_id == *oem_id)
+        && (oem_table_id.is_null() || header.oem_table_id == *oem_table_id)
 }
