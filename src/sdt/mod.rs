@@ -10,7 +10,7 @@ pub mod spcr;
 pub mod srat;
 
 use crate::AcpiError;
-use core::{fmt, mem::MaybeUninit, str};
+use core::{fmt, mem::MaybeUninit, str, str::FromStr};
 
 /// Represents a field which may or may not be present within an ACPI structure, depending on the version of ACPI
 /// that a system supports. If the field is not present, it is not safe to treat the data as initialised.
@@ -279,10 +279,10 @@ impl fmt::Debug for Signature {
     }
 }
 
-impl TryFrom<&str> for Signature {
-    type Error = ();
+impl FromStr for Signature {
+    type Err = ();
 
-    fn try_from(value: &str) -> Result<Self, Self::Error> {
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
         let bytes = value.as_bytes();
         if bytes.len() != 4 {
             return Err(());
@@ -302,10 +302,10 @@ impl OemId {
     }
 }
 
-impl TryFrom<&str> for OemId {
-    type Error = ();
+impl FromStr for OemId {
+    type Err = ();
 
-    fn try_from(value: &str) -> Result<Self, Self::Error> {
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
         let bytes = value.as_bytes();
         if bytes.len() > 6 {
             return Err(());
@@ -328,10 +328,10 @@ impl OemTableId {
     }
 }
 
-impl TryFrom<&str> for OemTableId {
-    type Error = ();
+impl FromStr for OemTableId {
+    type Err = ();
 
-    fn try_from(value: &str) -> Result<Self, Self::Error> {
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
         let bytes = value.as_bytes();
         if bytes.len() > 8 {
             return Err(());

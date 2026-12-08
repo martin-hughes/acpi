@@ -3027,22 +3027,22 @@ where
         self.load_table_stream(stream, context, context_stack, Some(result_target), None, None)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn do_load_table(
         &self,
         signature: &WrappedObject,
         oem_id: &WrappedObject,
         oem_table_id: &WrappedObject,
-        // TODO: implement these
         root_path: &WrappedObject,
         parameter_path: &WrappedObject,
         parameter_data: &WrappedObject,
         context: &mut MethodContext,
         context_stack: &mut Vec<MethodContext>,
     ) -> Result<bool, AmlError> {
-        let sig: Signature = signature.as_string()?.as_ref().try_into().map_err(|_| AmlError::InvalidArgType)?;
-        let oem_id: OemId = oem_id.as_string()?.as_ref().try_into().map_err(|_| AmlError::InvalidArgType)?;
+        let sig: Signature = signature.as_string()?.as_ref().parse().map_err(|_| AmlError::InvalidArgType)?;
+        let oem_id: OemId = oem_id.as_string()?.as_ref().parse().map_err(|_| AmlError::InvalidArgType)?;
         let oem_table_id: OemTableId =
-            oem_table_id.as_string()?.as_ref().try_into().map_err(|_| AmlError::InvalidArgType)?;
+            oem_table_id.as_string()?.as_ref().parse().map_err(|_| AmlError::InvalidArgType)?;
 
         let Some(table) = self.handler.get_table_stream(&sig, &oem_id, &oem_table_id) else {
             return Ok(false);
@@ -3056,14 +3056,11 @@ where
 
         // TODO: Test without parameter
         let raw_param_path_string = parameter_path.clone().unwrap_transparent_reference().as_string()?.to_string();
-        let param_path_string = if raw_param_path_string.starts_with(&['\'', '^']) {
-            raw_param_path_string
-        } else {
-            path_string + "." + raw_param_path_string.as_str()
-        };
+        let param_path = AmlName::from_str(raw_param_path_string.as_str())?;
+        let (param_path, _) = ns.search(&param_path, &scope)?;
 
         let param =
-            ParamData { path: AmlName::from_str(param_path_string.as_str())?, data: parameter_data.clone() };
+            LoadTableParameter { path: param_path, data: parameter_data.clone().unwrap_transparent_reference() };
 
         self.load_table_stream(table.stream(), context, context_stack, None, Some(scope), Some(param))?;
 
@@ -3077,7 +3074,7 @@ where
         context_stack: &mut Vec<MethodContext>,
         result_target: Option<WrappedObject>,
         scope: Option<AmlName>,
-        param: Option<ParamData>,
+        param: Option<LoadTableParameter>,
     ) -> Result<(), AmlError> {
         // TODO: What are the safety constraints for this function?
         let new_context = unsafe {
@@ -3101,11 +3098,14 @@ where
         context: &mut MethodContext,
         context_stack: &mut Vec<MethodContext>,
         result_target: Option<WrappedObject>,
-        parameter: Option<ParamData>,
+        parameter: Option<LoadTableParameter>,
     ) -> Result<bool, AmlError> {
         if let Some(param) = parameter {
             let (_, param_target) = self.namespace.lock().search(&param.path, &AmlName::root())?;
-            self.do_store(param_target, param.data)?;
+            self.do_store(
+                Object::Reference { kind: ReferenceKind::Named, inner: param_target }.wrap(),
+                param.data,
+            )?;
         }
 
         if let Some(prev_context) = context_stack.pop() {
@@ -3151,7 +3151,7 @@ impl Block {
 pub enum BlockKind {
     Table {
         result_target: Option<WrappedObject>,
-        parameter: Option<ParamData>,
+        parameter: Option<LoadTableParameter>,
     },
     Method {
         method_scope: AmlName,
@@ -3281,7 +3281,7 @@ impl MethodContext {
         stream: &[u8],
         result_target: Option<WrappedObject>,
         scope: Option<AmlName>,
-        parameter: Option<ParamData>,
+        parameter: Option<LoadTableParameter>,
     ) -> MethodContext {
         let block =
             Block { stream: Vec::from(stream), pc: 0, kind: BlockKind::Table { result_target, parameter } };
@@ -3893,8 +3893,15 @@ impl IntegerSize {
     }
 }
 
+/// Parameter data for LoadTable command
+///
+/// Stores `ParameterPathString` and `ParameterData` for the
+/// [`LoadTable` command](https://uefi.org/specs/ACPI/6.6/19_ASL_Reference.html#loadtable-load-definition-block-from-xsdt)
 #[derive(Clone, Debug)]
-struct ParamData {
+pub struct LoadTableParameter {
+    /// ParameterPathString
     path: AmlName,
+
+    /// ParameterData
     data: WrappedObject,
 }

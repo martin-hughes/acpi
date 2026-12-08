@@ -203,7 +203,7 @@ If the ASL contains a MAIN method, it will be executed.",
         .collect::<Vec<_>>();
 
     let combined_test = matches.get_flag("combined");
-    let (handler, table_store_fn) = new_handler();
+    let (handler, mut table_store_fn) = new_handler();
     let mut interpreter = new_interpreter(handler);
 
     for file_entry in aml_files {
@@ -243,9 +243,12 @@ If the ASL contains a MAIN method, it will be executed.",
         }
 
         interpreter = match interpreter_returned {
-            _ if !combined_test => new_interpreter(new_handler().0),
-            None => new_interpreter(new_handler().0),
-            Some(i) => i,
+            Some(i) if combined_test => i,
+            _ => {
+                let (handler, store_fn) = new_handler();
+                table_store_fn = store_fn;
+                new_interpreter(handler)
+            }
         };
 
         summaries.insert((file_entry, simple_result));

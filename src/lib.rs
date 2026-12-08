@@ -299,11 +299,13 @@ pub unsafe trait AcpiTable {
     }
 }
 
-pub unsafe trait AmlStream: Clone {
+/// Provides a stream of an entire AML table, including the header.
+pub trait AmlStream: Clone {
+    /// The stream of an entire AML table, including header.
     fn stream(&self) -> &[u8];
 }
 
-unsafe impl AmlStream for AmlTable {
+impl AmlStream for AmlTable {
     fn stream(&self) -> &[u8] {
         todo!()
     }
