@@ -1,6 +1,10 @@
 // Name: Recursive table loads with LoadTable
 // Expect: int => 0
 
+// Note: There are some variations here compared to the original uACPI test.
+// There are because this crate propagates LoadTable errors instead of
+// abandoning the table load and continuing in the caller.
+
 DefinitionBlock ("", "DSDT", 2, "uTEST", "TESTTABL", 0xF0F0F0F0)
 {
     External(ITEM, IntObj)
@@ -15,8 +19,6 @@ DefinitionBlock ("", "DSDT", 2, "uTEST", "TESTTABL", 0xF0F0F0F0)
             NUMB += 1
             Local0 = NUMB
 
-            Printf("NUMB: %o", NUMB)
-
             If (NUMB == 3) {
                 Local0 = LoadTable("DSDT", "uTEST", "", "", "PARA", Local0)
                 VISI += 1
@@ -30,9 +32,6 @@ DefinitionBlock ("", "DSDT", 2, "uTEST", "TESTTABL", 0xF0F0F0F0)
                 Local0 = LoadTable("DSDT", "uTEST", "TESTTABL", "", "PARA", Local0)
                 VISI += 1000
             }
-
-            printf("NUMB 1: %o", NUMB)
-            printf("VISI: %o", VISI)
 
             // The last load is expected to fail, everything before should succeed
             If (!Local0) {
@@ -49,12 +48,9 @@ DefinitionBlock ("", "DSDT", 2, "uTEST", "TESTTABL", 0xF0F0F0F0)
             Return (Package { 1, 2 ,3})
         }
 
-        // We're the last table load, do something naughty to cause an error
-        Local0 = Package { 1 }
-        Local1 = RefOf(Local0)
-
-        // This code specifically attempts to perform a bogus implicit cast
-        //Local1 = "Hello World"
+        // Make sure to return here, otherwise the following Name statements
+        // get executed again and the value of NUMB is overwritten.
+        Return ("Shouldn't see this")
     }
 
     Name (ITEM, 123)
@@ -81,21 +77,17 @@ DefinitionBlock ("", "DSDT", 2, "uTEST", "TESTTABL", 0xF0F0F0F0)
             Return (0xCAFEBABE)
         }
 
-        Printf("VISI B: %o", VISI)
-        printf("NUMA: %o", NUMA)
-
         If (NUMB != 10) {
             Printf("Invalid NUMB value %o", ToDecimalString(NUMB))
             Return (0xEEFFAABB)
         }
-
 
         If (VISI != 7111) {
             Printf("Invalid VISI value %o", ToDecimalString(VISI))
             Return (0xAFFAAFFA)
         }
 
-        If (NUMA != 9) {
+        If (NUMA != 10) {
             Printf("Invalid NUMA value %o", ToDecimalString(NUMA))
             Return (0x11223344)
         }
