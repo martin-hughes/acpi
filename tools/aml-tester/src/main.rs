@@ -17,6 +17,7 @@ use aml_test_tools::{
     handlers::{
         logging_handler::LoggingHandler,
         null_handler::NullHandler,
+        sys_memory_handler::SystemMemoryHandler,
         sys_timer_handler::SystemTimerHandler,
         table_store_handler::TableStoreHandler,
     },
@@ -312,7 +313,10 @@ fn find_tests(matches: &clap::ArgMatches) -> std::io::Result<Vec<PathBuf>> {
 }
 
 fn new_handler() -> (impl Handler, Box<TableFoundEventHandler>) {
-    let store_handler = TableStoreHandler::new(SystemTimerHandler::new(NullHandler {}, 1), vec![]);
+    let store_handler = TableStoreHandler::new(
+        SystemMemoryHandler::new(SystemTimerHandler::new(NullHandler {}, 1), 0x10000, 0x10000),
+        vec![],
+    );
 
     // This clone & move into the closure allows the compiler to get the lifetimes correct
     let sh_clone = store_handler.clone();
